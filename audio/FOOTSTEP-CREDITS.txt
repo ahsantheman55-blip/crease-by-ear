@@ -1,0 +1,23 @@
+Turf footstep credits for Crease by Ear
+Prepared 4 December 2026 (Europe/London)
+
+Source recording
+Title: Hiking Boot Footsteps on Grass
+Author: Fission9
+Page: https://freesound.org/people/Fission9/sounds/521587/
+Licence: Creative Commons 0 (CC0 1.0), public domain dedication
+Licence text: https://creativecommons.org/publicdomain/zero/1.0/
+Description on the page: six footsteps on grass with hiking boots, each split by about 250 ms of silence. The author layered a thud and moving grass, recorded with a Zoom H4n on 6 June 2020.
+
+What was taken from it
+The public preview (MP3) was used, because the original WAV needs a Freesound login to download.
+Individual steps were cut out, high-pass filtered at 60 Hz to remove rumble, brightened in the 1.8 kHz and 4 kHz area so they carry on a small iPhone speaker, trimmed to about 0.08 to 0.15 seconds, faded and peak-normalised.
+
+Files in this folder
+footstep-first.mp3     First footstep of the run-up (step 2 of the recording).
+footstep-second.mp3    Second footstep, the delivery stride. It layers step 2 and step 6 of the recording so it sounds heavier and a little crunchier than the first.
+footstep-gather.mp3    Soft gather step used as the slow spin bowler's first footstep. It is the first footstep, 9 dB quieter.
+footstep-run-a.mp3     Later run-up step (step 1 of the recording).
+footstep-run-b.mp3     Later run-up step, alternate foot (step 3 of the recording).
+
+No crowd or ambient sound was added.

@@ -97,7 +97,7 @@
 <details>
 <summary>Motion and audio settings</summary>
 <div class="grid">
-<button id="motion">Enable motion controls</button><button id="calibrate" disabled>Calibrate a gentle swing</button><button id="advanced" disabled>Calibrate gentle and firm swings</button><button id="stance" disabled>Calibrate grip and footwork</button>
+<button id="motion">Enable motion controls</button><button id="calibrate" disabled>Calibrate a gentle swing</button><button id="advanced" disabled>Calibrate gentle and firm swings</button><button id="stance" disabled>Calibrate grip and footwork</button><button id="recalibrate">Recalibrate</button>
 <label>Motion footwork<select id="feet"><option value="off">Off</option><option value="on">On after calibration</option></select></label>
 <label>Swing sensitivity<select id="sensitivity"><option value="1.3">High</option><option value="1" selected>Normal</option><option value=".72">Low</option></select></label>
 <label>Batting hand<select id="hand"><option value="right">Right-handed</option><option value="left">Left-handed</option></select></label>
@@ -105,6 +105,13 @@
 <label>Timing cue<select id="timingCue"><option value="voice">Spoken release</option><option value="clap">Sharp clap</option></select></label>
 <label>Commentary<select id="speech"><option value="app">Game speech</option><option value="reader">Screen-reader announcements</option><option value="silent">On-screen text only</option></select></label>
 <label>Delivery and contact sounds<select id="soundStyle"><option value="layered">Thunder and wooden bat</option><option value="classic">Classic sounds</option></select></label>
+<label>Footstep sound<select id="footstepStyle"><option value="realistic">Realistic turf footsteps</option><option value="both">Realistic turf with classic footsteps</option><option value="classic">Classic footsteps</option></select></label>
+<label for="footstepVolume">Footstep loudness <span id="footstepVolumeValue" aria-hidden="true">100%</span></label>
+<div class="range-row">
+<button type="button" data-slider="footstepVolume" data-direction="-1" aria-label="Decrease footstep loudness by 10 percent">−</button>
+<input id="footstepVolume" type="range" min="0" max="150" step="10" value="100">
+<button type="button" data-slider="footstepVolume" data-direction="1" aria-label="Increase footstep loudness by 10 percent">+</button>
+</div>
 <label>Crowd ambience<select id="crowd"><option value="off">Off</option><option value="on">Quiet crowd on boundaries</option></select></label>
 <label>Effects volume <input id="volume" type="range" min="0" max="100" value="75"></label>
 <label>Speech volume <input id="voiceVolume" type="range" min="0" max="100" value="90"></label>
@@ -120,7 +127,7 @@
 <ul>
 <li>Set leg stump from 250 to 500 Hz and off stump from 600 to 900 Hz. Middle stump is halfway between them. Wide spread sets leg to 300 Hz and off to 900 Hz. Just outside off has a brighter tone 160 Hz above off stump. Wide outside off is 300 Hz above off stump and sounds twice. Stereo mirrors the sides with your batting hand. You can also use the pitches in mono.</li>
 <li>A yorker lands late with a low thump. A good-length ball makes a rounded bounce and a bouncer lands early with a sharp slap.</li>
-<li>Fast balls whistle past in short bursts. Medium balls have a softer swish. Spin adds a fluttering scrape after the bounce. Listen for crunchy footsteps before the ball is released. A fast bowler has seven run-up steps, medium pace five and spin three.</li>
+<li>Fast balls whistle past in short bursts. Medium balls have a softer swish. Spin adds a fluttering scrape after the bounce. Listen for the bowler’s footsteps on the turf before the ball is released. The gap between the first and second footstep is your swing window: swing after the first footstep, before the second lands. That gap is a quarter of a second for every bowler. A slow spin bowler has two footsteps, a soft gather step and then the delivery stride. A medium pacer has four and a fast bowler has eight. The footsteps after the second simply carry on the run-up to the release. Choose Realistic turf footsteps, Realistic turf with classic footsteps, or Classic footsteps, and set Footstep loudness, under Motion and audio settings.</li>
 <li>Motion and camera controls depend on browser support and permission. You can always play with the on-screen buttons. If Bluetooth makes the cues reach you late, try the audio delay compensation settings.</li>
 <li>For a motion swing, keep a firm grip and use a small, comfortable wrist movement. Calibrate using that same movement. With VoiceOver, you can leave focus on the main button and double-tap when you hear the cue.</li>
 <li>Autoplay delivers the rest of the over after you start it. You still swing or release each ball. The default pause is three seconds after the result. Use Pause autoplay for a break and Next over to continue after six legal deliveries.</li>
@@ -132,6 +139,7 @@
 <summary>Sound credits</summary>
 <ul>
 <li>Bat strike and crowd excerpts from <a href="https://freesound.org/people/AmishRob/sounds/214989/">BaseballHitAndCrowdCheer.mp3 by AmishRob on Freesound</a>, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. The excerpts were trimmed, faded and mixed to mono.</li>
+<li>Turf footsteps from <a href="https://freesound.org/people/Fission9/sounds/521587/">Hiking Boot Footsteps on Grass by Fission9 on Freesound</a>, <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0 1.0</a>. Individual steps were trimmed, high-pass filtered, brightened for small phone speakers and normalised. The delivery stride, the second footstep, layers two steps from the same recording to sound heavier. The slow bowler’s soft gather step is a quieter copy of the first footstep.</li>
 <li>Wicket timber excerpt from <a href="https://freesound.org/people/kwahmah_02/sounds/245297/">wood impact 20.wav by kwahmah_02 on Freesound</a>, <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>. The excerpt was trimmed, faded and mixed to mono.</li>
 </ul>
 </details>
@@ -142,11 +150,29 @@
 const $ = id => document.getElementById(id);
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 const pick = list => list[Math.floor(Math.random() * list.length)];
+// steps: audible run-up footsteps (slow/spin 2, medium 4, fast 8).
+// runUp: seconds from the first footstep to the end of the run-up, unchanged from the earlier
+// 7 x 0.145 s (fast), 5 x 0.196 s (medium) and 3 x 0.25 s (spin) run-ups, so release and arrival keep their timing.
+// lastStepAt: time of the final footstep in that earlier run-up, where the final footstep still lands.
 const bowlers = {
-  pace:{name:'Fast bowler',steps:7,step:.145,flight:.94},
-  seam:{name:'Medium pacer',steps:5,step:.196,flight:1.18},
-  spin:{name:'Spin bowler',steps:3,step:.25,flight:1.50}
+  pace:{name:'Fast bowler',steps:8,runUp:7*.145,lastStepAt:6*.145,flight:.94},
+  seam:{name:'Medium pacer',steps:4,runUp:5*.196,lastStepAt:4*.196,flight:1.18},
+  spin:{name:'Spin bowler',steps:2,runUp:3*.25,lastStepAt:2*.25,flight:1.50,slow:true}
 };
+// The swing window: the gap between the first and second footstep, the same for every bowler.
+const SWING_STEP_GAP = .25;
+function footstepSchedule(kind){
+  const b=bowlers[kind];
+  const times=[0];
+  if(b.steps>=2) times.push(SWING_STEP_GAP);
+  const later=b.steps-2;
+  for(let k=1;k<=later;k++) times.push(SWING_STEP_GAP+(b.lastStepAt-SWING_STEP_GAP)*k/later);
+  return times.map((offset,index)=>({
+    offset,
+    role:index===0?(b.slow?'gather':'first'):index===1?'second':'run',
+    alternate:index%2
+  }));
+}
 const lines = {off:['off stump',760,.86],edge:['just outside off stump',850,.96],middle:['middle stump',480,0],leg:['leg stump',300,-.9],wide:['outside off stump',960,1]};
 const lengths = {low:['yorker',111,'triangle'],good:['good length',210,'sine'],high:['bouncer',1040,'sine']};
 const difficultyAnchors = [
@@ -334,6 +360,7 @@ async function unlock(){
         recordedEffects.set(name,await loadSample('./audio/'+file));
       })
     );
+    loadFootsteps();
     await voiceLoading;
     return true;
   } catch {
@@ -477,7 +504,53 @@ function cue(t,sample=nowSample){
   node.onended=()=>{activeAudio.delete(node);node.disconnect();gain.disconnect();};
   node.start(t);
 }
-function runUpFootstep(at, volume){
+const footstepSamples=new Map();
+let footstepLoading;
+function loadFootsteps(){
+  footstepLoading ??= Promise.allSettled(
+    [['first','footstep-first.mp3'],['second','footstep-second.mp3'],['runA','footstep-run-a.mp3'],['runB','footstep-run-b.mp3'],['gather','footstep-gather.mp3']].map(async ([name,file])=>{
+      footstepSamples.set(name,await loadSample('./audio/'+file));
+    })
+  );
+  return footstepLoading;
+}
+function footstepStyle(){
+  const choice=$('footstepStyle')?.value ?? 'realistic';
+  return choice==='realistic' && !footstepSamples.size ? 'classic' : choice;
+}
+function footstepLevel(){
+  const slider=$('footstepVolume');
+  return slider ? Number(slider.value)/100 : 1;
+}
+// Recorded turf step. Realistic steps are normalised louder than the old synthesised step,
+// so they are scaled to sit at a similar level at 100 percent.
+const REALISTIC_FOOTSTEP_SCALE = .8;
+function realisticFootstep(at, volume, role='first', alternate=0){
+  const name=role==='run' ? (alternate?'runB':'runA') : role;
+  const buffer=footstepSamples.get(name) ?? footstepSamples.get('first');
+  if(!buffer || !audio || !bus) return false;
+  const node=audio.createBufferSource();
+  const gain=audio.createGain();
+  node.buffer=buffer;
+  gain.gain.value=volume*REALISTIC_FOOTSTEP_SCALE;
+  node.connect(gain);
+  gain.connect(bus);
+  activeAudio.add(node);
+  node.onended=()=>{activeAudio.delete(node);node.disconnect();gain.disconnect();};
+  node.start(at);
+  return true;
+}
+function runUpFootstep(at, volume, role='first', alternate=0){
+  const style=footstepStyle();
+  const level=footstepLevel();
+  if(level<=0) return;
+  if(style!=='classic' && realisticFootstep(at, volume*level, role, alternate)){
+    if(style==='realistic') return;
+  }
+  volume*=level;
+  classicFootstep(at, volume);
+}
+function classicFootstep(at, volume){
   // A low heel strike followed by short bursts of grit under the shoe.
   sound(410,at,.088,volume*.7,'noise');
   sound(125,at,.071,volume*.75,'sine',0,62);
@@ -491,11 +564,10 @@ function swingTicks(arrival){
 }
 function pitch(ball,start){
   const b=bowlers[ball.kind];
-  for(let i=0;i<b.steps;i++){
-    const t=start+i*b.step;
-    runUpFootstep(t,.13+i*.012);
+  for(const [i,f] of footstepSchedule(ball.kind).entries()){
+    runUpFootstep(start+f.offset,.13+i*.012,f.role,f.alternate);
   }
-  const release=start+b.steps*b.step+.095;
+  const release=start+b.runUp+.095;
   cue(release,playSample ?? null);
   const flight=ball.flight ?? b.flight;
   const arrival=release+flight;
@@ -655,11 +727,10 @@ function launchBall(){
       const mirror=(ball.hand==='left'?-1:1)*($('hand').value==='left'?-1:1);
       lineSound(ball.line,startAt,.22,lines[ball.line][2]*mirror);
     }
-    for(let i=0;i<b.steps;i++){
-      const t=startAt+i*b.step;
-      runUpFootstep(t,.15+i*.014);
+    for(const [i,f] of footstepSchedule(ball.kind).entries()){
+      runUpFootstep(startAt+f.offset,.15+i*.014,f.role,f.alternate);
     }
-    current.target=startAt+b.steps*b.step+.20;
+    current.target=startAt+b.runUp+.20;
     current.opens=startAt;
     cue(current.target);
   }else{
@@ -920,12 +991,42 @@ function motionStatus(text, speak=false){
 const dot = (a,b) => a.reduce((sum,n,i)=>sum+n*b[i],0);
 const difference = (a,b) => a.map((n,i)=>n-b[i]);
 let gravity, stroke;
+// Which parts of the saved motion calibration were restored on this page load.
+let savedCalibration={swing:false,power:false,grip:false};
+const finiteVector = v => Array.isArray(v) && v.length===3 && v.every(Number.isFinite);
+function validStance(v){
+  return Boolean(v) && finiteVector(v.neutral) && finiteVector(v.forward) && finiteVector(v.backward);
+}
 try{
   const saved=JSON.parse(localStorage.getItem('crease-motion-v2'));
-  if(saved){({reference,powerRange,stance}=saved);}
+  if(saved && typeof saved==='object'){
+    // Only restore values that look valid, so a damaged entry cannot break swing detection.
+    if(Number.isFinite(saved.reference) && saved.reference>0){reference=saved.reference; savedCalibration.swing=true;}
+    if(saved.powerRange && Number.isFinite(saved.powerRange.gentle) && Number.isFinite(saved.powerRange.firm) && saved.powerRange.firm>saved.powerRange.gentle){
+      powerRange=saved.powerRange; savedCalibration.power=true;
+    }
+    if(validStance(saved.stance)){stance=saved.stance; savedCalibration.grip=true;}
+  }
 }catch{}
+function hasSavedCalibration(){
+  return savedCalibration.swing || savedCalibration.power || savedCalibration.grip;
+}
+function savedCalibrationSummary(){
+  const parts=[];
+  if(savedCalibration.power) parts.push('gentle and firm swings');
+  else if(savedCalibration.swing) parts.push('gentle swing');
+  if(savedCalibration.grip) parts.push('grip and footwork');
+  return parts.join(', and ');
+}
 function saveCalibration(){
-  try{localStorage.setItem('crease-motion-v2',JSON.stringify({reference,powerRange,stance}));}catch{}
+  try{
+    localStorage.setItem('crease-motion-v2',JSON.stringify({reference,powerRange,stance,savedAt:new Date().toISOString()}));
+    savedCalibration={swing:true,power:Boolean(powerRange),grip:validStance(stance)};
+    return true;
+  }catch{
+    motionStatus('This calibration could not be saved on this device, so it will last only until you leave the game.');
+    return false;
+  }
 }
 function swingPower(peak){
   if(!powerRange) return clamp(peak/reference*.61,.2,1);
@@ -1011,7 +1112,8 @@ $('motion').onclick=async()=>{
     $('motion').textContent='Disable motion controls';
     for(const id of ['calibrate','advanced','stance']) $(id).disabled=false;
     if(stance) $('feet').value='on';
-    motionStatus('Motion enabled. Calibrate your swings and footwork before playing.');
+    if(hasSavedCalibration()) motionStatus('Motion enabled. Your saved calibration is loaded: '+savedCalibrationSummary()+'. You do not need to calibrate again unless you want to.',true);
+    else motionStatus('Motion enabled. Calibrate your swings and footwork before playing.');
     setTimeout(()=>{if(motion&&!motionReading) motionStatus('No motion readings received. Open the HTTPS game in Safari and check motion permissions. The swing and step buttons are available.');},1900);
   }catch{ motionStatus('Motion is unavailable or permission was declined. Use the swing and step buttons, or open the HTTPS game directly in Safari and try again.'); }
 };
@@ -1090,6 +1192,20 @@ $('stance').onclick=()=>calibrate([
   saveCalibration();
   motionStatus('Grip calibrated. Move the top edge away from you for off stump and toward you for leg stump. Return to your starting angle between steps.',true);
 });
+$('recalibrate').onclick=()=>{
+  // Clear the saved motion calibration, then ask for a fresh one. Motion permission is separate.
+  try{localStorage.removeItem('crease-motion-v2');}catch{}
+  reference=105; powerRange=null; stance=undefined;
+  savedCalibration={swing:false,power:false,grip:false};
+  $('feet').value='off';
+  if(!motion){
+    motionStatus('Saved calibration cleared. Tap Enable motion controls, allow motion if asked, then use Calibrate a gentle swing.',true);
+    return;
+  }
+  motionStatus('Saved calibration cleared. Starting a new gentle swing calibration.',true);
+  $('calibrate').click();
+};
+if(hasSavedCalibration()) $('motionStatus').textContent='Motion is off. A saved calibration is stored on this device: '+savedCalibrationSummary()+'. Tap Enable motion controls to use it.';
 document.addEventListener('visibilitychange',()=>{
   if(!document.hidden) return;
   if(autoEnabled() && innings && phase!=='finished') pauseAutoplay();
@@ -1104,7 +1220,8 @@ function saveSetting(key,value){
 const sliders = {
   difficultyPercent:{key:'crease-difficulty-percent',unit:' percent difficulty',display:'%'},
   legStumpPitch:{key:'crease-leg-stump-pitch',unit:' hertz',display:' Hz'},
-  offStumpPitch:{key:'crease-off-stump-pitch',unit:' hertz',display:' Hz'}
+  offStumpPitch:{key:'crease-off-stump-pitch',unit:' hertz',display:' Hz'},
+  footstepVolume:{key:'crease-footstep-volume',unit:' percent',display:'%'}
 };
 function updateSlider(id,save=false){
   const input=$(id);
@@ -1129,6 +1246,11 @@ for(const [id,{key}] of Object.entries(sliders)){
   });
 }
 updatePitchWarning();
+{
+  const savedStyle=readSetting('crease-footstep-style');
+  if(['realistic','both','classic'].includes(savedStyle)) $('footstepStyle').value=savedStyle;
+  $('footstepStyle').addEventListener('change',()=>saveSetting('crease-footstep-style',$('footstepStyle').value));
+}
 for(const button of document.querySelectorAll('[data-slider]')){
   button.onclick=()=>{
     const input=$(button.dataset.slider);
