@@ -140,6 +140,16 @@
 </div>
 </details>
 <details>
+<summary>Delivery slow-motion</summary>
+<p>Delivery slow-motion stretches the whole delivery by the same amount: the run-up footsteps, the release, the ball in flight, the bounce, the two swing ticks and how long the swing window stays open. 1 is normal speed. At 4, a ball takes four times as long to arrive. The contact tolerance used for scoring does not change.</p>
+<label for="deliverySlowmo">Delivery slow-motion <span id="deliverySlowmoValue" aria-hidden="true">1 times</span></label>
+<div class="range-row">
+<button type="button" data-slider="deliverySlowmo" data-direction="-1" aria-label="Decrease delivery slow-motion by 0.1 times">−</button>
+<input id="deliverySlowmo" type="range" min="1" max="6" step="0.1" value="1">
+<button type="button" data-slider="deliverySlowmo" data-direction="1" aria-label="Increase delivery slow-motion by 0.1 times">+</button>
+</div>
+</details>
+<details>
 <summary>Motion and audio settings</summary>
 <div class="grid">
 <button id="motion">Enable motion controls</button><button id="calibrate" disabled>Calibrate a gentle swing</button><button id="advanced" disabled>Calibrate gentle and firm swings</button><button id="stance" disabled>Calibrate grip and footwork</button><button id="recalibrate">Recalibrate</button>
@@ -171,6 +181,7 @@
 <input id="bowlReleaseMultiple" type="range" min="1.2" max="3" step="0.1" value="1.7">
 <button type="button" data-slider="bowlReleaseMultiple" data-direction="1" aria-label="Increase release threshold by 0.1 times">+</button>
 </div>
+<label>Lock power at the first footstep<select id="powerLock"><option value="off">Off, power keeps building until the release</option><option value="on">On, power is fixed when the first footstep sounds</option></select></label>
 <label for="bowlWhooshSensitivity">Whoosh sensitivity <span id="bowlWhooshSensitivityValue" aria-hidden="true">50%</span></label>
 <div class="range-row">
 <button type="button" data-slider="bowlWhooshSensitivity" data-direction="-1" aria-label="Decrease whoosh sensitivity by 5 percent">−</button>
@@ -276,14 +287,26 @@ const bowlers = {
 };
 // The swing window: the gap between the first and second footstep, the same for every bowler.
 const SWING_STEP_GAP = .25;
-function footstepSchedule(kind){
+// Delivery slow-motion (brief section U): one factor that stretches the whole delivery on the audio clock.
+// 1 is normal speed and changes nothing. It scales the run-up footstep spacing (including the gap between the
+// first and second footstep), the release, the flight, bounce and arrival, the two swing ticks and how long the
+// swing window stays open. A ball carries the factor it was launched with, so moving the slider mid-ball is safe.
+// The contact tolerance used for scoring is not scaled, so slow motion helps you hear the ball, not score it.
+function slowmoSetting(){
+  const input=typeof document!=='undefined' ? document.getElementById('deliverySlowmo') : null;
+  const n=input ? Number(input.value) : 1;
+  return Number.isFinite(n) && n>=1 ? Math.min(6,n) : 1;
+}
+function slowmoOf(ball){return ball?.slowmo ?? slowmoSetting();}
+function ballFlight(ball){return (ball.flight ?? bowlers[ball.kind].flight)*slowmoOf(ball);}
+function footstepSchedule(kind,slow=slowmoSetting()){
   const b=bowlers[kind];
   const times=[0];
   if(b.steps>=2) times.push(SWING_STEP_GAP);
   const later=b.steps-2;
   for(let k=1;k<=later;k++) times.push(SWING_STEP_GAP+(b.lastStepAt-SWING_STEP_GAP)*k/later);
-  return times.map((offset,index)=>({
-    offset,
+  return times.map((unscaled,index)=>({
+    offset:unscaled*slow,
     role:index===0?(b.slow?'gather':'first'):index===1?'second':'run',
     alternate:index%2
   }));
@@ -727,7 +750,7 @@ function preDeliveryGap(bowling){
 // ---- Per-ball timing segments (brief step 10, section AL) ----
 // Order on the audio clock: pre-delivery gap (keeper cue, wind-up), approach footsteps, the existing run-up,
 // release, bounce, arrival and swing window, then the decision window, result speech and recovery.
-// Off keeps the quick timing used before. deliverySlowmo (section U) is not built; a later step can scale these.
+// Off keeps the quick timing used before. Delivery slow-motion (section U) stretches the run-up, flight and swing window on top of these.
 function sliderNumber(id){return Number($(id).value);}
 function segmentsOn(){return $('timingSegments').value==='on';}
 function deliverySpan(kind){
@@ -739,12 +762,12 @@ function deliverySpan(kind){
 function approachSpan(ball,bowling){
   if(!segmentsOn()) return 0;
   const b=bowlers[ball.kind];
-  const base=b.runUp+(bowling?.20:.095+(ball.flight ?? b.flight));
+  const base=(b.runUp+(bowling?.20:.095))*slowmoOf(ball)+(bowling?0:ballFlight(ball));
   return Math.max(0,deliverySpan(ball.kind)-base);
 }
 const APPROACH_STRIDE={pace:.36,seam:.44,spin:.55};
-function approachSteps(kind,from,span){
-  const stride=APPROACH_STRIDE[kind], out=[];
+function approachSteps(kind,from,span,slow=1){
+  const stride=APPROACH_STRIDE[kind]*slow, out=[];
   for(let t=from;t<=from+span-stride+1e-6;t+=stride) out.push(t);
   return out;
 }
@@ -848,8 +871,8 @@ function classicFootstep(at, volume){
   sound(2450,at+.023,.033,volume*.64,'noise');
   sound(1700,at+.043,.045,volume*.38,'noise');
 }
-function swingTicks(arrival){
-  sound(2100,arrival-.14,.025,.28);
+function swingTicks(arrival,slow=1){
+  sound(2100,arrival-.14*slow,.025,.28);
   sound(2650,arrival,.03,.34);
 }
 // Seconds on the audio clock for one delivery, from the start of the run-up.
@@ -857,9 +880,9 @@ function swingTicks(arrival){
 // (the second tick) flight seconds after release. Bowling: the release cue is the target, at runUp + 0.20 s.
 function flightTimes(ball,start,bowling=false){
   const b=bowlers[ball.kind];
-  const release=start+b.runUp+(bowling?.20:.095);
+  const release=start+(b.runUp+(bowling?.20:.095))*slowmoOf(ball);
   if(bowling) return {release,bounce:release,arrival:release};
-  const flight=ball.flight ?? b.flight;
+  const flight=ballFlight(ball);
   const bouncePoint=ball.length==='low'?.72:ball.length==='high'?.35:.55;
   return {release,bounce:release+flight*bouncePoint,arrival:release+flight};
 }
@@ -867,26 +890,28 @@ function flightTimes(ball,start,bowling=false){
 const MIN_REACTION_AFTER_ARRIVAL = .30;
 function deliveryTimeline(ball,start,bowling,{latency=0,outputLag=0}={}){
   const {release,bounce,arrival}=flightTimes(ball,start,bowling);
+  const slow=slowmoOf(ball);
   const corrected=arrival+latency;
-  const wanted=corrected+(coaching()?Math.max(.85,difficulty.window):difficulty.window+(bowling?.10:0));
-  const earliestClose=arrival+outputLag+MIN_REACTION_AFTER_ARRIVAL;
+  const wanted=corrected+(coaching()?Math.max(.85,difficulty.window):difficulty.window+(bowling?.10:0))*slow;
+  const earliestClose=arrival+outputLag+MIN_REACTION_AFTER_ARRIVAL*slow;
   const limit=Math.max(wanted,earliestClose);
   return {
     start,release,bounce,arrival,corrected,limit,
     opens:bowling||coaching()?start:release,
-    resolveAt:limit+(coaching()?.1:0),
+    resolveAt:limit+(coaching()?.1:0)*slow,
     minimumClose:earliestClose,
-    lastStep:start+footstepSchedule(ball.kind).at(-1).offset
+    lastStep:start+footstepSchedule(ball.kind,slow).at(-1).offset
   };
 }
 function pitch(ball,start){
   const b=bowlers[ball.kind];
-  for(const [i,f] of footstepSchedule(ball.kind).entries()){
+  const slow=slowmoOf(ball);
+  for(const [i,f] of footstepSchedule(ball.kind,slow).entries()){
     runUpFootstep(start+f.offset,.13+i*.012,f.role,f.alternate);
   }
   const {release,arrival,bounce}=flightTimes(ball,start,false);
   cue(release,playSample ?? null);
-  const flight=ball.flight ?? b.flight;
+  const flight=ballFlight(ball);
   const bouncePoint=ball.length==='low'?.72:ball.length==='high'?.35:.55;
   const pan=lines[ball.line][2];
   const air=ball.slow?900:ball.kind==='pace'?4500:ball.kind==='seam'?2450:1350;
@@ -894,14 +919,14 @@ function pitch(ball,start){
     const t=release+flight*point;
     const pathLine=ball.initial && point<(ball.kind==='spin'?bouncePoint:.54)?ball.initial:ball.line;
     lineSound(pathLine,t,.125+i*.026);
-    if(i===0) speakStumpName(pathLine,Math.max(t,release+.25),arrival-.14-.08);
+    if(i===0) speakStumpName(pathLine,Math.max(t,release+.25),arrival-(.14+.08)*slow);
     sound(air,t+.013,ball.kind==='pace'?.042:.062,.055+i*.013,'noise',lines[pathLine][2]);
   }
   lengthSound(ball.length,bounce,.25,pan);
   if(ball.kind==='spin'){
     for(let i=0;i<3;i++) sound(1700+i*500,bounce+.027+i*.035,.026,.14,'noise',pan);
   }
-  swingTicks(arrival);
+  swingTicks(arrival,slow);
   return {release,arrival,bounce};
 }
 function startingLine(kind,line){
@@ -1033,6 +1058,7 @@ function launchBall(){
   const bowling=innings.role==='bowl';
   ball.shot=$('shot').value;
   ball.power=Number($('power').value);
+  ball.slowmo=slowmoSetting();
   phase='preparing'; update();
   const b=bowlers[ball.kind];
   if(audio.state!=='running') {cancelBall('Audio paused. Start the ball again.'); return;}
@@ -1047,7 +1073,7 @@ function launchBall(){
   const delay=Number($('latency').value)/1000;
   phase='live';
   // Distant approach footsteps, quiet and growing nearer, ending a stride before the run-up.
-  const approachTimes=approach?approachSteps(ball.kind,approachStart,approach):[];
+  const approachTimes=approach?approachSteps(ball.kind,approachStart,approach,slowmoOf(ball)):[];
   approachTimes.forEach((t,i)=>runUpFootstep(t,.035+.075*i/Math.max(1,approachTimes.length-1),'run',i%2));
   if(bowling){
     if(bowlingTutorial()){
@@ -1055,7 +1081,7 @@ function launchBall(){
       lineSound(ball.line,startAt,.22,lines[ball.line][2]*mirror);
       speakStumpName(ball.line,startAt,flightTimes(ball,startAt,true).release-.1);
     }
-    for(const [i,f] of footstepSchedule(ball.kind).entries()){
+    for(const [i,f] of footstepSchedule(ball.kind,ball.slowmo).entries()){
       runUpFootstep(startAt+f.offset,.15+i*.014,f.role,f.alternate);
     }
     cue(flightTimes(ball,startAt,true).arrival);
@@ -1063,8 +1089,9 @@ function launchBall(){
   const timeline=deliveryTimeline(ball,startAt,bowling,{latency:delay,outputLag:outputLag()});
   timeline.gapStart=now+.08;
   timeline.approachStart=approachStart;
-  timeline.footsteps=[...approachTimes,...footstepSchedule(ball.kind).map(f=>startAt+f.offset)];
+  timeline.footsteps=[...approachTimes,...footstepSchedule(ball.kind,ball.slowmo).map(f=>startAt+f.offset)];
   current.timeline=timeline;
+  if(bowling) scheduleWindupLock(ball,timeline.footsteps[0]);
   current.target=timeline.arrival;
   current.opens=timeline.opens;
   current.corrected=timeline.corrected;
@@ -1460,7 +1487,12 @@ function readFootwork(amount,now){
 // window of the last one. After a longer gap the total fades according to Power decay: at 0 it resets,
 // at 100 it fades over about two windows. Times are audio-clock times, so a suspended context pauses it.
 // Once the run-up starts the total is held, so it carries into the run-up and he can add a last rotation or two.
-const windup={count:0,lastAt:-Infinity,held:false};
+// Lock power at the first footstep (brief step 3, optional, default off). When on, the total is frozen the moment
+// the first audible footstep of the delivery sounds (the first distant approach footstep when per-ball timing is on).
+// Later rotations add nothing, and the final release swing bowls with the locked total instead of adding itself to it.
+const windup={count:0,lastAt:-Infinity,held:false,lockAt:null,locked:false};
+function powerLockOn(){return $('powerLock')?.value==='on';}
+function windupLocked(time){return windup.lockAt!==null && time>=windup.lockAt-1e-9;}
 function accumulatedPower(n){return clamp(.17+.83*n/sliderNumber('swingsToFull'),.17,1);}
 function decayedCount(now){
   if(!windup.count) return 0;
@@ -1476,7 +1508,8 @@ function updatePowerStatus(){
   const status=$('powerStatus');
   if(!status) return;
   const n=windup.count?Math.round(windup.count):0;
-  status.textContent=n?'Power build-up: '+n+' of '+sliderNumber('swingsToFull')+' swings, '+Math.round(accumulatedPower(windup.count)*100)+' percent.':'';
+  status.textContent=n?(windup.locked?'Power locked at the first footstep: ':'Power build-up: ')+n+' of '+sliderNumber('swingsToFull')+' swings, '+Math.round(accumulatedPower(windup.count)*100)+' percent.'
+    :windup.locked?'Power locked at the first footstep with no wind-up. The release swing sets the power.':'';
 }
 function addWindup(at){
   windup.count=decayedCount(at)+1;
@@ -1484,7 +1517,19 @@ function addWindup(at){
   updatePowerStatus();
   return windup.count;
 }
-function resetWindup(){windup.count=0; windup.lastAt=-Infinity; windup.held=false; updatePowerStatus();}
+function resetWindup(){windup.count=0; windup.lastAt=-Infinity; windup.held=false; windup.lockAt=null; windup.locked=false; updatePowerStatus();}
+// Called at launch with the audio time of the first footstep. Does nothing when the switch is off.
+function scheduleWindupLock(delivery,at){
+  windup.lockAt=null; windup.locked=false;
+  if(!powerLockOn() || !Number.isFinite(at)) return;
+  windup.lockAt=at;
+  atAudioTime(()=>{
+    if(current!==delivery || windup.lockAt!==at) return;
+    windup.count=decayedCount(at);
+    windup.locked=true;
+    updatePowerStatus();
+  },at);
+}
 function holdWindup(now){windup.count=decayedCount(now); windup.held=true; updatePowerStatus();}
 function windupThreshold(base){return base*(1.5-sliderNumber('bowlWhooshSensitivity')/100);}
 function releaseWindowOpen(delivery,time){
@@ -1611,7 +1656,8 @@ function bowlingCrossing(force,previous,threshold){
   stroke=swingSample;
   lastSwing=motionReading;
   // The whoosh starts at the crossing and swells through the 90 ms peak.
-  const projected=accumulatedPower(decayedCount(time)+1);
+  const locked=windupLocked(time);
+  const projected=locked?accumulatedPower(decayedCount(time)):accumulatedPower(decayedCount(time)+1);
   windupWhoosh(time,projected);
   atAudioTime(()=>{
     if(stroke!==swingSample) return;
@@ -1621,13 +1667,14 @@ function bowlingCrossing(force,previous,threshold){
     const firm=powerRange?Math.min(releaseLevel,powerRange.firm*.9):releaseLevel;
     if(delivery && phase==='live' && current===delivery && releaseWindowOpen(delivery,time) && swingSample.peak>=firm){
       const built=decayedCount(time);
-      const power=built>0?accumulatedPower(built+1):swingPower(swingSample.peak);
-      finishBall({error:time-delivery.corrected,power,position,source:'motion',swings:built>0?Math.round(built)+1:0});
+      const extra=locked?0:1;
+      const power=built>0?accumulatedPower(built+extra):swingPower(swingSample.peak);
+      finishBall({error:time-delivery.corrected,power,position,source:'motion',swings:built>0?Math.round(built)+extra:0});
       releaseWhoosh(power);
       return;
     }
     if(delivery && (phase!=='live' || current!==delivery || time>delivery.timeline.limit)) return;
-    if(!ARMED_PHASES.includes(phase)) return;
+    if(!ARMED_PHASES.includes(phase) || locked) return;
     addWindup(time);
   },time+.09,{persistent:true});
 }
@@ -1770,13 +1817,14 @@ const sliders = {
   slowDeliverySpan:{key:'crease-slow-delivery-span',unit:' seconds',display:' s'},
   decisionWindow:{key:'crease-decision-window',unit:' seconds',display:' s'},
   recoverySpan:{key:'crease-recovery-span',unit:' seconds',display:' s'},
+  deliverySlowmo:{key:'crease-delivery-slowmo',unit:' times slower',display:' times',describe:v=>Number(v)===1?'1 times, normal speed':v+' times slower'},
   keeperRate:{key:'crease-keeper-rate',unit:' percent',display:'%',describe:v=>{const n=1+Math.round(v/100*3);return v+' percent, '+n+(n===1?' tap':' taps');}}
 };
 // Remembered switches.
 const switches = {
   motionBowling:'crease-motion-bowling', motionBowlingMatch:'crease-motion-bowling-match',
   keeperCue:'crease-keeper-cue', keeperConstant:'crease-keeper-constant', talkingStumps:'crease-talking-stumps',
-  bowlPower:'crease-bowl-power', timingSegments:'crease-timing-segments'
+  bowlPower:'crease-bowl-power', timingSegments:'crease-timing-segments', powerLock:'crease-power-lock'
 };
 function updateSlider(id,save=false){
   const input=$(id);
