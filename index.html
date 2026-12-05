@@ -45,7 +45,7 @@
 <div id="footwork" hidden>
 <p id="field"></p>
 <p id="position" role="status" aria-live="off">Batting position is middle stump.</p>
-<div class="grid"><button id="legStep">Step toward leg</button><button id="centerStep">Return to middle</button><button id="offStep">Step toward off</button></div>
+<div class="grid"><button id="centerStep">Return to middle</button></div>
 </div>
 <div id="bowling" class="grid" hidden>
 <label>Bowler<select id="bowler"><option value="pace">Fast bowler</option><option value="seam">Medium pacer</option><option value="spin">Spin bowler</option></select></label>
@@ -131,7 +131,7 @@
 <li>Motion and camera controls depend on browser support and permission. You can always play with the on-screen buttons. If Bluetooth makes the cues reach you late, try the audio delay compensation settings.</li>
 <li>For a motion swing, keep a firm grip and use a small, comfortable wrist movement. Calibrate using that same movement. With VoiceOver, you can leave focus on the main button and double-tap when you hear the cue.</li>
 <li>Autoplay delivers the rest of the over after you start it. You still swing or release each ball. The default pause is three seconds after the result. Use Pause autoplay for a break and Next over to continue after six legal deliveries.</li>
-<li>For a bat-style grip, point the top edge of the phone toward the floor, like the toe of the bat. Use your usual grip for both swing and footwork calibration. For footwork, move the top edge a little away from your body for off stump and toward your body for leg stump. Hold a tilt briefly for one step, then return to your starting angle before stepping again. Use the step buttons for direct control. The position resets each delivery.</li>
+<li>For a bat-style grip, point the top edge of the phone toward the floor, like the toe of the bat. Use your usual grip for both swing and footwork calibration. For footwork, move the top edge a little away from your body for off stump and toward your body for leg stump. Hold a tilt briefly for one step, then return to your starting angle before stepping again. Use Return to middle to come back to the middle of the crease. The position resets each delivery.</li>
 <li>A match starts with you batting. Switch to bowling after your innings and defend your total. Each innings has five wickets. A tied score at the end is a draw.</li>
 </ul>
 </details>
@@ -953,9 +953,7 @@ $('pause').onclick=async()=>{
   paused=false;
   update(); scheduleDelivery();
 };
-$('legStep').onclick=()=>movePosition(position-1);
 $('centerStep').onclick=()=>movePosition(0);
-$('offStep').onclick=()=>movePosition(position+1);
 $('stop').onclick=()=>{
   clearPlay(); phase='idle'; innings=null; last='Session stopped.'; score='Ready for a new session.';
   update(); say(last); $('action').focus();
@@ -1114,8 +1112,8 @@ $('motion').onclick=async()=>{
     if(stance) $('feet').value='on';
     if(hasSavedCalibration()) motionStatus('Motion enabled. Your saved calibration is loaded: '+savedCalibrationSummary()+'. You do not need to calibrate again unless you want to.',true);
     else motionStatus('Motion enabled. Calibrate your swings and footwork before playing.');
-    setTimeout(()=>{if(motion&&!motionReading) motionStatus('No motion readings received. Open the HTTPS game in Safari and check motion permissions. The swing and step buttons are available.');},1900);
-  }catch{ motionStatus('Motion is unavailable or permission was declined. Use the swing and step buttons, or open the HTTPS game directly in Safari and try again.'); }
+    setTimeout(()=>{if(motion&&!motionReading) motionStatus('No motion readings received. Open the HTTPS game in Safari and check motion permissions. The main button and Return to middle are available.');},1900);
+  }catch{ motionStatus('Motion is unavailable or permission was declined. Use the main button and Return to middle, or open the HTTPS game directly in Safari and try again.'); }
 };
 window.addEventListener('devicemotion',handleMotion,{passive:true});
 async function calibrate(steps,complete){
@@ -1178,7 +1176,7 @@ $('stance').onclick=()=>calibrate([
   'Return to your starting grip. On the timing cue, move the top edge a little toward your body, about 20 to 30 degrees, and hold that angle.'
 ],([center,off,leg])=>{
   if(!center.gravity || !off.gravity || !leg.gravity){
-    motionStatus('No grip readings received. Use the step buttons or try Safari.',true); return;
+    motionStatus('No grip readings received. Use Return to middle or try Safari.',true); return;
   }
   const neutral=center.gravity;
   const forward=difference(off.gravity,neutral);

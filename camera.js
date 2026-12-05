@@ -191,7 +191,7 @@
       const [result] = await detector.estimatePoses(video, {flipHorizontal: false});
       if (token === sequence) observe(result ? poseData(result.keypoints, stamp, audioTime) : null, stamp);
     } catch {
-      if (token === sequence) stop('Camera tracking stopped. You can still use the swing and step buttons.');
+      if (token === sequence) stop('Camera tracking stopped. You can still use the main button and Return to middle.');
     } finally {
       busy = false;
     }

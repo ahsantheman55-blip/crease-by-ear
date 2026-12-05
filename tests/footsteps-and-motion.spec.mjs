@@ -105,9 +105,13 @@ check('Recalibrate clears the saved calibration', recal.stored === null && recal
 // 5. Features that must stay
 const kept = await back.evaluate(() => ({
   centre: document.getElementById('centerStep')?.textContent,
+  leg: document.getElementById('legStep'),
+  off: document.getElementById('offStep'),
   field: document.documentElement.innerHTML.includes('Stopped in the infield. No run.')
 }));
 check('Return to middle button kept', kept.centre === 'Return to middle');
+check('Step toward leg button removed', kept.leg === null);
+check('Step toward off button removed', kept.off === null);
 check('"Stopped in the infield" call kept', kept.field);
 check('no page errors', errors.length === 0, errors.join(' | '));
 
