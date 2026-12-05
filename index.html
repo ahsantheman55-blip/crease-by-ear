@@ -321,7 +321,7 @@ function movePosition(next){
   sound(260+(position+2)*105,at+.06,.11,.12,'sine',position*.35);
 }
 function scheduleDelivery(){
-  clearTimeout(nextDelivery); timers.delete(nextDelivery);
+  cancelAfter(nextDelivery);
   const guided=phase==='guiding' && continuousTutorial();
   if((phase!=='waiting' && !guided) || paused || resultSpeaking || document.hidden || window.cameraSetupActive?.()) return;
   const expected=phase;
@@ -333,15 +333,26 @@ function scheduleDelivery(){
 }
 function pauseAutoplay(){
   paused=true;
-  clearTimeout(nextDelivery); timers.delete(nextDelivery);
+  cancelAfter(nextDelivery);
   update();
 }
 
+// The audio clock stops when the context is suspended or interrupted (screen lock, call, Siri on iOS).
+// A ball in flight can no longer be trusted to match what was heard, so it is cancelled and not counted.
+// Steps already queued for a finished ball just wait on the clock and carry on when audio resumes.
+function handleAudioState(){
+  if(!audio || audio.state==='running') return;
+  if(['preparing','live'].includes(phase)) cancelBall('Audio paused. Start the ball again.');
+}
+function resumeAudio(){
+  if(audio && audio.state!=='running') audio.resume().catch(()=>{});
+}
 async function unlock(){
   try {
     if(!audio){
       const Context = window.AudioContext || window.webkitAudioContext;
       audio = new Context();
+      audio.onstatechange=handleAudioState;
       bus = audio.createGain(); bus.connect(audio.destination);
       noise = audio.createBuffer(1, audio.sampleRate, audio.sampleRate);
       const data = noise.getChannelData(0);
@@ -368,7 +379,58 @@ async function unlock(){
     return false;
   }
 }
+// One audio timeline. Every step of a delivery (footsteps, release, bounce, arrival cue, swing window and
+// resolution) is placed on the AudioContext clock. Things that must happen "at" a moment are queued against
+// audio.currentTime and fired by pumpClock(), which compares that clock on every animation frame and on a short
+// interval. Nothing in a delivery waits on an independent wall-clock timeout, and nothing waits on speech 'end',
+// which iOS can fire early. If the context is suspended (for example the screen locks) the audio clock stops,
+// so queued steps simply wait and no ball can resolve ahead of what has actually been heard.
+const clockQueue=[];
+let clockTick=0, clockFrame=0;
+function pumpClock(){
+  if(!audio || audio.state!=='running') return;
+  const now=audio.currentTime;
+  const due=clockQueue.filter(entry=>entry.at<=now).sort((a,b)=>a.at-b.at);
+  for(const entry of due){
+    if(entry.cancelled) continue;
+    const index=clockQueue.indexOf(entry);
+    if(index>=0) clockQueue.splice(index,1);
+    timers.delete(entry);
+    try{entry.fn();}catch(error){queueMicrotask(()=>{throw error;});}
+  }
+  if(!clockQueue.length) clearInterval(clockTick), clockTick=0;
+}
+function startClock(){
+  if(!clockTick) clockTick=setInterval(pumpClock,15);
+  if(!clockFrame && window.requestAnimationFrame){
+    const frame=()=>{
+      clockFrame=0;
+      pumpClock();
+      if(clockQueue.length) clockFrame=requestAnimationFrame(frame);
+    };
+    clockFrame=requestAnimationFrame(frame);
+  }
+}
+function atAudioTime(fn,at){
+  const entry={fn,at,cancelled:false};
+  clockQueue.push(entry);
+  timers.add(entry);
+  startClock();
+  return entry;
+}
+function cancelAfter(id){
+  if(!id) return;
+  if(typeof id==='object'){
+    id.cancelled=true;
+    const index=clockQueue.indexOf(id);
+    if(index>=0) clockQueue.splice(index,1);
+  }else clearTimeout(id);
+  timers.delete(id);
+}
+// Runs fn after ms of audio time. Only before the audio context exists (nothing is playing yet)
+// does it fall back to the wall clock.
 function after(fn,ms){
+  if(audio) return atAudioTime(fn,audio.currentTime+Math.max(0,ms)/1000);
   const id = setTimeout(() => {timers.delete(id); fn();},Math.max(0,ms));
   timers.add(id);
   return id;
@@ -376,8 +438,9 @@ function after(fn,ms){
 function clearPlay(){
   epoch++;
   resultSpeaking=false;
-  for(const id of timers) clearTimeout(id);
+  for(const id of [...timers]) cancelAfter(id);
   timers.clear();
+  clockQueue.length=0;
   for(const node of activeAudio) {try{node.stop();}catch{}}
   activeAudio.clear();
   window.speechSynthesis?.cancel();
@@ -448,6 +511,7 @@ function speakGameSpeech(message,{rate=1,finish,valid=()=>true}={}){
   });
   voiceListReady.then(speak);
 }
+function speechEstimate(message){return Math.max(.9,.45+message.length*.065);}
 function say(message,then,status=$('status')){
   const sequence=++speechSequence;
   const choice=$('speech').value;
@@ -459,15 +523,16 @@ function say(message,then,status=$('status')){
   }
   const token=epoch;
   window.speechSynthesis.cancel();
-  let done=false, fallback;
+  let done=false;
   const finish=()=>{
     if(done || token!==epoch || sequence!==speechSequence) return;
     done=true;
-    if(fallback){clearTimeout(fallback);timers.delete(fallback);}
     if(then) then();
   };
-  if(then) fallback=after(finish,Math.max(2900,message.length*75));
-  speakGameSpeech(message,{rate:1.06,finish,valid:()=>token===epoch && sequence===speechSequence});
+  // Speech is best effort. What follows it is timed on the audio clock from an estimate of how long the
+  // message takes to say, never from the speech 'end' event, which iOS can fire early.
+  if(then) after(finish,1000*speechEstimate(message));
+  speakGameSpeech(message,{rate:1.06,valid:()=>token===epoch && sequence===speechSequence});
 }
 function lineSound(line,t,volume,pan=lines[line][2]){
   const off = Number($('offStumpPitch').value);
@@ -562,15 +627,40 @@ function swingTicks(arrival){
   sound(2100,arrival-.14,.025,.28);
   sound(2650,arrival,.03,.34);
 }
+// Seconds on the audio clock for one delivery, from the start of the run-up.
+// Batting: the bowler releases at runUp + 0.095 s, the ball bounces part way through its flight and arrives
+// (the second tick) flight seconds after release. Bowling: the release cue is the target, at runUp + 0.20 s.
+function flightTimes(ball,start,bowling=false){
+  const b=bowlers[ball.kind];
+  const release=start+b.runUp+(bowling?.20:.095);
+  if(bowling) return {release,bounce:release,arrival:release};
+  const flight=ball.flight ?? b.flight;
+  const bouncePoint=ball.length==='low'?.72:ball.length==='high'?.35:.55;
+  return {release,bounce:release+flight*bouncePoint,arrival:release+flight};
+}
+// The swing window never closes before the arrival cue has been heard plus a minimum reaction time.
+const MIN_REACTION_AFTER_ARRIVAL = .30;
+function deliveryTimeline(ball,start,bowling,{latency=0,outputLag=0}={}){
+  const {release,bounce,arrival}=flightTimes(ball,start,bowling);
+  const corrected=arrival+latency;
+  const wanted=corrected+(coaching()?Math.max(.85,difficulty.window):difficulty.window+(bowling?.10:0));
+  const earliestClose=arrival+outputLag+MIN_REACTION_AFTER_ARRIVAL;
+  const limit=Math.max(wanted,earliestClose);
+  return {
+    start,release,bounce,arrival,corrected,limit,
+    opens:bowling||coaching()?start:release,
+    resolveAt:limit+(coaching()?.1:0),
+    minimumClose:earliestClose
+  };
+}
 function pitch(ball,start){
   const b=bowlers[ball.kind];
   for(const [i,f] of footstepSchedule(ball.kind).entries()){
     runUpFootstep(start+f.offset,.13+i*.012,f.role,f.alternate);
   }
-  const release=start+b.runUp+.095;
+  const {release,arrival,bounce}=flightTimes(ball,start,false);
   cue(release,playSample ?? null);
   const flight=ball.flight ?? b.flight;
-  const arrival=release+flight;
   const bouncePoint=ball.length==='low'?.72:ball.length==='high'?.35:.55;
   const pan=lines[ball.line][2];
   const air=ball.slow?900:ball.kind==='pace'?4500:ball.kind==='seam'?2450:1350;
@@ -580,13 +670,12 @@ function pitch(ball,start){
     lineSound(pathLine,t,.125+i*.026);
     sound(air,t+.013,ball.kind==='pace'?.042:.062,.055+i*.013,'noise',lines[pathLine][2]);
   }
-  const bounce=release+flight*bouncePoint;
   lengthSound(ball.length,bounce,.25,pan);
   if(ball.kind==='spin'){
     for(let i=0;i<3;i++) sound(1700+i*500,bounce+.027+i*.035,.026,.14,'noise',pan);
   }
   swingTicks(arrival);
-  return {release,arrival};
+  return {release,arrival,bounce};
 }
 function startingLine(kind,line){
   if(kind==='pace' || line==='wide') return null;
@@ -730,17 +819,29 @@ function launchBall(){
     for(const [i,f] of footstepSchedule(ball.kind).entries()){
       runUpFootstep(startAt+f.offset,.15+i*.014,f.role,f.alternate);
     }
-    current.target=startAt+b.runUp+.20;
-    current.opens=startAt;
-    cue(current.target);
-  }else{
-    const p=pitch(ball,startAt);
-    current.target=p.arrival;
-    current.opens=coaching()?startAt:p.release;
+    cue(flightTimes(ball,startAt,true).arrival);
+  }else pitch(ball,startAt);
+  const timeline=deliveryTimeline(ball,startAt,bowling,{latency:delay,outputLag:outputLag()});
+  current.timeline=timeline;
+  current.target=timeline.arrival;
+  current.opens=timeline.opens;
+  current.corrected=timeline.corrected;
+  current.limit=timeline.limit;
+  // Resolution is queued on the audio clock, never on a wall-clock timeout.
+  atAudioTime(()=>resolveByClock(ball),timeline.resolveAt);
+}
+function outputLag(){
+  return audio ? clamp(Number(audio.outputLatency)||0,0,.5) : 0;
+}
+// Called when the audio clock reaches the end of the swing window with no swing registered.
+// A motion swing that is still being measured gets to finish first, within a short grace.
+function resolveByClock(ball){
+  if(phase!=='live' || current!==ball) return;
+  if(stroke && audio.currentTime<ball.timeline.resolveAt+.2){
+    atAudioTime(()=>resolveByClock(ball),audio.currentTime+.05);
+    return;
   }
-  current.corrected=current.target+delay;
-  current.limit=current.corrected+(coaching()?Math.max(.85,difficulty.window):difficulty.window+(bowling?.10:0));
-  after(()=>finishBall(null),1000*(current.limit-audio.currentTime)+(coaching()?100:0));
+  finishBall(null);
 }
 function cancelBall(message){
   clearPlay(); phase='ready'; update(); say(message);
@@ -931,7 +1032,7 @@ $('action').addEventListener('click',async()=>{
   if(trial || window.cameraSetupActive?.()) return;
   if(phase==='live'){swing(current.power);return;}
   if(phase==='guiding'){if(await unlock() && phase==='guiding'){clearPlay();launchBall();}return;}
-  if(phase==='preparing'||phase==='resolving') return;
+  if(phase==='preparing'||phase==='resolving'){resumeAudio(); return;}
   const token=epoch;
   const opening=phase==='idle'||phase==='finished';
   const ready=unlock();
@@ -962,7 +1063,7 @@ $('repeat').onclick=async()=>{
   if(['live','preparing','resolving'].includes(phase)) return;
   await unlock();
   if(activeBall()) return;
-  clearTimeout(nextDelivery); timers.delete(nextDelivery);
+  cancelAfter(nextDelivery);
   resultSpeaking=phase==='waiting';
   if(phase==='guiding'){
     resultSpeaking=continuousTutorial() && autoEnabled();
@@ -1205,7 +1306,7 @@ $('recalibrate').onclick=()=>{
 };
 if(hasSavedCalibration()) $('motionStatus').textContent='Motion is off. A saved calibration is stored on this device: '+savedCalibrationSummary()+'. Tap Enable motion controls to use it.';
 document.addEventListener('visibilitychange',()=>{
-  if(!document.hidden) return;
+  if(!document.hidden){resumeAudio(); return;}
   if(autoEnabled() && innings && phase!=='finished') pauseAutoplay();
   if(['preparing','live'].includes(phase)) cancelBall('Delivery paused. Play the ball again when ready.');
 });
