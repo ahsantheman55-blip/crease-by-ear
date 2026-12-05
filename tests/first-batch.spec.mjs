@@ -173,22 +173,23 @@ check('a late soft contact inside the window gives an edge result', edge.late.ed
 check('a harder bowler punishes edges: carry chance rises with difficulty', edge.easy < edge.hard && near(edge.easy, .20) && near(edge.hard, .75), `${edge.easy} to ${edge.hard}`);
 check('the same edge carries to a catcher at 100 percent but not at 10 percent', edge.hardEdge.wicket === true && !edge.easyEdge.wicket, `${edge.hardEdge.label} / ${edge.easyEdge.label}`);
 const sounds = await page.evaluate(() => {
-  const log = []; const real = window.sound;
+  const log = []; const rec = []; const real = window.sound; const realRec = recordedEffect;
   window.sound = function(hz, at, dur, vol, type='sine', ...r){ log.push({hz, dur, vol, type}); return real(hz, at, dur, vol, type, ...r); };
+  recordedEffect = function(name, at, volume){ rec.push(name); return realRec(name, at, volume); };
   $('soundStyle').value = 'layered';
-  const take = fn => { log.length = 0; fn(); return log.slice(); };
+  const take = fn => { log.length = 0; rec.length = 0; fn(); return {tones: log.slice(), rec: rec.slice()}; };
   const edgeSounds = take(() => outcomeSound({runs:1, edge:true, label:''}, true));
   const middled = take(() => outcomeSound({runs:1, label:''}, true));
   const click = take(() => edgeClick(audio.currentTime + .05));
   $('edgeVolume').value = 0; const silent = take(() => outcomeSound({runs:1, edge:true, label:''}, true)); $('edgeVolume').value = 100;
   $('edgeVolume').value = 150; const loud = take(() => edgeClick(audio.currentTime + .05)); $('edgeVolume').value = 100;
-  window.sound = real;
-  return {edgeSounds, middled, silent, loud, click};
+  window.sound = real; recordedEffect = realRec;
+  return {edgeSounds: edgeSounds.tones, middled: middled.tones, middledRec: middled.rec, silent: silent.tones, loud: loud.tones, click: click.tones};
 });
 const isClick = s => s.hz === 7800 && s.type === 'noise' && s.dur < .02;
 check('an edge plays the thin high click', sounds.edgeSounds.some(isClick));
 check('an edge does not play the middled thump (2900 Hz noise and low triangle)', !sounds.edgeSounds.some(s => s.hz === 2900 || (s.type === 'triangle' && s.hz === 245)));
-check('a middled contact plays the thump and no edge click', sounds.middled.some(s => s.hz === 2900) && !sounds.middled.some(isClick));
+check('a middled contact plays the bat hit (recorded sample or synthesised thump) and no edge click', (sounds.middled.some(s => s.hz === 2900) || sounds.middledRec.includes('bat')) && !sounds.middled.some(isClick));
 check('every part of the edge click is short and high (25 ms or less, 3000 Hz and up)', sounds.click.length === 3 && sounds.click.every(s => s.dur <= .025 && s.hz >= 3000), JSON.stringify(sounds.click));
 check('Edge volume 0 silences the click, 150 makes it louder', !sounds.silent.some(isClick) && sounds.loud.find(isClick).vol > .34 * 1.4);
 const bowlEdge = await page.evaluate(() => {
